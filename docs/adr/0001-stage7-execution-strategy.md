@@ -1,6 +1,8 @@
 # ADR 0001 — Stage 7 (auto-apply) execution strategy: from four directions to two
 
-**Status:** partially decided. Layer 3 (the MV3 browser extension) is **decommissioned**, closed
+> **Update (2026-12-11):** The owner dropped Layer 4a (Claude-in-Chrome) entirely and chose agent-driven submit (Layer 4b, issue [#45](https://github.com/Iamkach/careerpilot-ai/issues/45)) with a different agentic browser. A new ADR 0002 will record that design.
+
+**Status:** partially decided (superseded by the 2026-12-11 decision above; ADR 0002 pending). Layer 3 (the MV3 browser extension) is **decommissioned**, closed
 2026-09-27 — see [triage map #61](https://github.com/Iamkach/careerpilot-ai/issues/61) and closed
 issue [#34](https://github.com/Iamkach/careerpilot-ai/issues/34). Layer 4a (Claude-in-Chrome fill
 flow) was already confirmed 2026-08-05 as Layer 3's replacement. What remains open is narrower
@@ -34,7 +36,7 @@ reliable).
 
 | | Layer 2 — Playwright fill | Layer 3 — MV3 browser extension | Layer 4a — Claude-in-Chrome fill | Layer 4b — self-hosted agentic submit |
 |---|---|---|---|---|
-| Tracked in | `spec/auto-apply-subsystem/` | `spec/application-prefill-extension/` (superseded) | **GitHub issues only** — #24-#32 ("wayfinder"), `docs/research/claude-in-chrome-execution-mechanics.md`. No `spec/` folder exists for this. | `spec/auto-apply-agentic-submit/` |
+| Tracked in | `spec/auto-apply-subsystem/` | `spec/application-prefill-extension/` (superseded) | **GitHub issues only** — #24-#32 ("wayfinder"), ~~`docs/research/claude-in-chrome-execution-mechanics.md`~~ (obsolete; unmerged research branch deleted 2026-12-11). No `spec/` folder exists for this. | `spec/auto-apply-agentic-submit/` |
 | State | Shipped (Phases 1-2), fill-and-stop, still referenced as continuing in #28 | **Decommissioned 2026-09-27** (closed #34): designed incorrectly, unreliable in real Chrome use despite passing automated tests, not worth debugging back to reliable. The unmerged remainder and its verification checklist were dropped with it (#42, #43). | **Confirmed as destination 2026-08-05 (#27), replacing the extension outright** — decided. #33 (testing strategy) and #36 (redirect handoff) still open, carried forward on #61. | Fully designed (`spec/`'s 8-file structure complete), not started. Relationship to Layer 4a not yet determined — tracked as #45. |
 | Mode | Headless/interactive Playwright, human clicks Submit | Human-driven Chrome side panel, human clicks Fill then Submit | **This session's own `mcp__claude-in-chrome__*` tools**, sequential, human-supervised, triggered via a not-yet-built `/apply-live`-style skill (#30); a `PreToolUse` hook hard-blocks Submit by default (#28) | Self-hosted, MCP-style agentic loop, **clicks Submit autonomously** (no default block) |
 | Reach | `FILLABLE_CHANNELS = {greenhouse, lever}` only | N/A — decommissioned | Any site the human has open + logged into | Whatever the agentic loop can navigate |
