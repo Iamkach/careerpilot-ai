@@ -257,7 +257,9 @@ checks for the marker before re-gating it.
 ## Stage 7 Auto-Apply (Step 10, Phases 1–2)
 
 Picks up jobs at `Resume Tailored` and prepares the application. **It never submits** — the
-human clicks Submit and then sets `Applied` by hand. Two deliberately decoupled layers:
+human clicks Submit and then sets `Applied` by hand. The execution direction is under revision
+(agent-driven submit, see issue #45; ADR 0002 to follow), and until then Stage 7 still never
+submits. Two deliberately decoupled layers:
 
 - **Layer 1 — planning (`scripts/autoapply.py`, no browser).** `detect_apply_channel()` routes
   by URL domain (greenhouse/lever/ashby/workday/linkedin/indeed/unknown, matched on a real
@@ -294,10 +296,7 @@ first candidate gets Playwright's full wait (the page may still be settling); la
 short wait, since the DOM is already loaded by then — this keeps the added tiers from multiplying
 the per-unresolved-field cost that feeds `MIN_RESOLVE_RATIO`'s drift guard. `fill_application()`'s
 result dict carries `resolved_by: dict[tier, count]` so a `drift` verdict can be read as either
-"nothing resolved" or "resolved but concentrated on one tier" — different fixes. **Layer 3
-(`extension/content.js`) has its own independent DOM scraper by design and does not inherit any
-of this** — the two resolvers are deliberately allowed to diverge; see
-`spec/selector-resolution-hardening/` for why.
+"nothing resolved" or "resolved but concentrated on one tier" — different fixes.
 
 **Why no API:** there is no candidate-usable submit endpoint. Greenhouse's
 `POST /v1/boards/{token}/jobs/{id}` authenticates as the *employer* (Basic Auth, the company's
@@ -381,17 +380,12 @@ checked order-independently) and mirrors the attachment field's resolution onto 
 instead of treating it as an unresolved free-text question — otherwise a fully-answered upload
 question would still block on its own redundant textarea sibling.
 
-**`Applied` is never inferred — reformulated by Layer 3, not broken.** `WRITABLE_STATUSES`
-excludes it on purpose. Comparable open-source auto-appliers are widely reported to mark jobs
-applied that were never submitted (captcha stalls, silent form errors), which corrupts the
-tracker in the unrecoverable direction — you stop re-applying to jobs you never actually applied
-to. Neither Layer 1 (planning) nor Layer 2 (Playwright fill) can write it — this stage doesn't
-submit, so it must not claim success. Layer 3 (the browser extension, below) adds the *only*
-other path that can ever set it: `POST /confirm-applied`, reachable solely from an explicit human
-click on a matched job, never from planning or fill logic, and always audited in `Application
-Log` as `"<date> Applied — human-confirmed via extension"`. The invariant that matters is
-unchanged — `Applied` is set by a human, by hand, after they click Submit — only the hand's
-location grew from "Notion's UI only" to "Notion's UI, or one gated extension button."
+**`Applied` is never inferred.** `Applied` is set only by a human, by hand, in Notion;
+`WRITABLE_STATUSES` excludes it on purpose. Comparable open-source auto-appliers are widely
+reported to mark jobs applied that were never submitted (captcha stalls, silent form errors),
+which corrupts the tracker in the unrecoverable direction — you stop re-applying to jobs you
+never actually applied to. Neither Layer 1 (planning) nor Layer 2 (Playwright fill) can write
+it — this stage doesn't submit, so it must not claim success.
 
 **LinkedIn/Indeed are never filled.** `FILLABLE_CHANNELS` is `{greenhouse, lever}` by rule, not
 configuration: automated applying there violates ToS and is behaviorally detected. They get an
@@ -440,86 +434,6 @@ Before the first real (non-dry) run, add the new Notion schema once:
 `python scripts/setup_notion_schema.py --apply` (idempotent, dry-run by default) creates the six
 new `Status` options and four new properties Stage 7 writes. Skipping it isn't silent —
 `db_update_status_verified()` fails loudly on the first write rather than corrupting the tracker.
-
-### Layer 3 — browser extension (Step 15)
-
-Layer 1/2 above only ever reach 15/450 tracker rows (`FILLABLE_CHANNELS = {greenhouse, lever}`),
-run anonymous (no login, so anything behind auth is unreachable), and rarely fill even where
-they route (a job with any unresolved *required* field is left for a human before the browser
-even opens). Layer 3 removes all three at once for **new inbound jobs, interactively** — not
-backlog drainage — by putting a human in the loop instead of a headless browser: an MV3 Chrome
-extension (`extension/`) plus a local, loopback-only HTTP bridge (`python run.py --serve`, →
-`scripts/autoapply_server.py`) that a human standing on a live application form talks to.
-
-```
-Chrome                                   127.0.0.1:8765 (python run.py --serve)
- content.js   scrape form → questions[]  ──POST /plan──▶  build_application_plan()   [unchanged]
-              fill status=="ready"       ◀──plan JSON───  readiness_report()         [unchanged]
- drafts.js    per-field Insert           ──POST /drafts─▶ draft_free_text_answers()  [unchanged]
- panel.js     job list, Confirm Applied  ──POST /confirm-applied──▶ db_update_status_verified()
-```
-
-Routing is off the **live page URL**, never the Notion row's URL (a LinkedIn posting and the
-Greenhouse/Ashby/Workday page it redirects a human to routinely differ) — `autoapply_server.py`
-therefore does not reuse `plan_for_job()`; it composes `resolve_tailored_resume()` +
-`build_application_plan()` + `readiness_report()` itself against the DOM-scraped schema.
-`identify_job()` resolves which Notion row a live page belongs to via a known `page_id` (rung 0,
-when the side panel's own job list opened the tab), a normalized-URL match (rung 1), Greenhouse
-`(board_token, job_id)` (rung 2), or asks the human to pick from the candidate pool (rung 3) — two
-or more matches at any rung is `ambiguous` and picks neither, since a wrong guess would attach the
-wrong resume.
-
-**Fill is a human gesture, not automatic.** `content.js` paints a read-only badge next to every
-field and, since a real fill loop exists, a single **Fill N ready fields** button that writes
-`status == "ready"` values into the page **only on that explicit click** — never on load, never
-on plan-fetch. Attach-resume is verify-don't-claim: it reads the file input back after assigning
-it and reports only what actually landed. LinkedIn/Indeed are enforced read-only **server-side**
-(every field on those channels arrives pre-rewritten to `review_required`), so a bug or a
-hand-edited extension can't bypass the same permanent rule Layer 2 follows.
-
-**Essay drafting is its own gesture, not part of Fill.** The side panel's draft list
-(`extension/drafts.js`) calls `POST /drafts` (gated on `AUTOAPPLY_DRAFT_ESSAYS`, one AI call per
-question — deliberately not folded into `/plan`, which would block every fill on a 10–30s AI
-round-trip) and reuses `draft_free_text_answers()`/`_resume_text_for()` verbatim. A drafted field
-gains a `draft` key; `status`/`value` stay untouched, so the Fill button's `status == "ready"`
-predicate excludes it with no special-casing. Insert is a separate per-field click that writes
-the (possibly human-edited) text and re-badges it *"inserted — edit before submitting"* — never
-"done." `content.js` is asserted (grep test) to contain no `draft` token at all — that logic lives
-only in `drafts.js` and `panel.js`.
-
-**`POST /confirm-applied` is the only status write this bridge makes**, and the only new way
-`Applied` can land in Notion outside Notion's own UI — see the reformulated invariant above. Its
-guards: the status literal is hard-coded in the handler (never a request field); the body must
-carry `confirmed_by == "human"`; `page_id` must be a single string (a list is rejected outright);
-the write goes through `db_update_status_verified()` so a Notion-dropped status is reported as a
-failure, not a silent success; every write's `Application Log` line is labelled
-`"human-confirmed via extension"` for audit. `HUMAN_CONFIRMED_STATUS`/`CONFIRMABLE_STATUSES`
-(`autoapply_server.py`) are asserted disjoint from `WRITABLE_STATUSES` by
-`tests/test_autoapply_applied_confirmation.py`.
-
-**The side panel doubles as a launcher.** `GET /jobs/ready` wraps `db_get_ready_to_apply()`
-verbatim; clicking a row opens that job's URL in a new tab and switches that tab's panel straight
-to the plan view via the known `page_id` (`identify_job()`'s rung 0) — no candidate-list step.
-Each tracked tab gets its own session (`Map<tabId, {page_id, plan, lastFetchedAt}>` in
-`background.js`), so N jobs can be open at once with independent state; a soft cap (default 5,
-configurable in the extension's Settings page) blocks opening another past the limit with a
-message rather than silently evicting an in-progress session.
-
-**Standalone launch.** A native-messaging host (`extension/native_host/host.py`, installed once
-via `python scripts/install_native_host.py --extension-id <id>`) lets the extension auto-start
-the bridge on demand instead of requiring a manually-run `python run.py --serve` + copy-pasted
-token every session. This does not relitigate "never a daemon": Chrome only ever launches the
-host in response to an explicit extension call, itself only ever fired from an explicit human
-gesture (opening the panel, a failed bridge call mid-use) — never a timer, never on browser/OS
-startup. The manual paste flow in the extension's Settings page remains a fully-working fallback
-for anyone who skips the install step or is on a platform the installer doesn't register on.
-
-**Security (non-negotiable, unchanged since the bridge's first line of code):** binds literal
-`("127.0.0.1", port)`, never all interfaces; a random token regenerates on every `--serve` start,
-written to git-ignored `config/extension_token.txt`, checked on every authed request; CORS echoes
-the request's own `Origin`, never an extension-id allowlist (an unpacked extension's id changes
-on reload); runs only under an explicit `python run.py --serve` invocation, never a background
-daemon.
 
 ## Switching AI Provider
 
