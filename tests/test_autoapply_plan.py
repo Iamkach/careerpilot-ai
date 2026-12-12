@@ -16,7 +16,7 @@ from scripts.autoapply import (
 from scripts.autoapply_browser import accepts_docx
 
 
-# ── accepts_docx() — shared by Layer 2 (Playwright) and Layer 3 (/resume) ─────
+# ── accepts_docx() ────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("accept,expected", [
     ("", True),

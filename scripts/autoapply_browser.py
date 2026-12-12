@@ -151,9 +151,8 @@ def _find(page, field):
 
 def accepts_docx(accept: str) -> bool:
     """Whether a file input's `accept` attribute string admits a .docx. Pure string rule, no
-    Playwright dependency, so Layer 3 (scripts/autoapply_server.py's /resume route) can apply
-    the identical rule against a client-reported `accept` value rather than re-deriving its own.
-    An empty/missing accept attribute imposes no restriction, so it accepts by default."""
+    Playwright dependency. An empty/missing accept attribute imposes no restriction, so it
+    accepts by default."""
     accept = (accept or "").lower()
     if not accept:
         return True
